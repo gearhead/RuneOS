@@ -1,4 +1,4 @@
-From 938e73e3a478b1eec32a64d0600a797fa8c511b7 Mon Sep 17 00:00:00 2001
+From 33cd583d03e46ccd3958cf0cb4337adb4a5ff4f1 Mon Sep 17 00:00:00 2001
 From: gearhead <ys3al35l@gmail.com>
 Date: Tue, 20 Oct 2026 18:35:39 -0500
 Subject: [PATCH 2/3] mixer/pipewire: add sink volume mixer
@@ -8,8 +8,6 @@ directly, so MPD's volume setting is applied at the sink instead of in
 software. Like the ALSA hardware mixer, this avoids scaling samples in
 MPD and keeps the PCM data unmodified to the sink.
 ---
- NEWS                                        |   1 +
- doc/plugins.rst                             |   3 +
  src/mixer/plugins/PwSinkMixerPlugin.cxx     | 955 ++++++++++++++++++++
  src/mixer/plugins/PwSinkMixerPlugin.hxx     |  19 +
  src/mixer/plugins/meson.build               |   6 +-
@@ -20,37 +18,11 @@ MPD and keeps the PCM data unmodified to the sink.
  src/output/plugins/PipeWireOutputPlugin.hxx |   9 +
  test/meson.build                            |   7 +-
  test/read_mixer_pw_stubs.cxx                |  20 +
- 12 files changed, 1090 insertions(+), 10 deletions(-)
+ 10 files changed, 1086 insertions(+), 10 deletions(-)
  create mode 100644 src/mixer/plugins/PwSinkMixerPlugin.cxx
  create mode 100644 src/mixer/plugins/PwSinkMixerPlugin.hxx
  create mode 100644 test/read_mixer_pw_stubs.cxx
 
-diff --git a/NEWS b/NEWS
-index 459dc6ed15..03f810e296 100644
---- a/NEWS
-+++ b/NEWS
-@@ -29,6 +29,7 @@ ver 0.25 (not yet released)
-   - alsa: default "mixer_device" to the sound card of "device"
-   - alsa, pipewire, pulse, software: fix replay gain attenuation with
-     replay_gain_handler "mixer"
-+  - add pipewire config sink_volume "yes"
- * tags
-   - new tag "DiscSubtitle"
- * playlist
-diff --git a/doc/plugins.rst b/doc/plugins.rst
-index aeb4a8fc36..10e96ee299 100644
---- a/doc/plugins.rst
-+++ b/doc/plugins.rst
-@@ -1270,6 +1270,9 @@ Connect to a `PipeWire <https://pipewire.org/>`_ server.  Requires
-        The default is ``yes``.
-    * - **dsd yes|no**
-      - Enable DSD playback.  This requires PipeWire 0.38.
-+   * - **sink_volume yes|no**
-+     - Control the sink's volume instead of the stream's per-client
-+       gain. The default is ``no``.
- 
- .. _pulse_plugin:
- 
 diff --git a/src/mixer/plugins/PwSinkMixerPlugin.cxx b/src/mixer/plugins/PwSinkMixerPlugin.cxx
 new file mode 100644
 index 0000000000..1a4f64947e
@@ -1038,7 +1010,7 @@ index 0000000000..15b3869e51
 +
 +#endif
 diff --git a/src/mixer/plugins/meson.build b/src/mixer/plugins/meson.build
-index 6531ae8d91..cacece7ce0 100644
+index 79ea875d78..e2c50c5e36 100644
 --- a/src/mixer/plugins/meson.build
 +++ b/src/mixer/plugins/meson.build
 @@ -19,7 +19,10 @@ if is_darwin
@@ -1053,14 +1025,14 @@ index 6531ae8d91..cacece7ce0 100644
  endif
  
  if pulse_dep.found()
-@@ -48,6 +51,7 @@ mixer_plugins = static_library(
+@@ -52,6 +55,7 @@ mixer_plugins = static_library(
    dependencies: [
      mixer_api_dep,
      alsa_dep,
 +    pipewire_dep,
      pulse_dep,
      libsndio_dep,
-     log_dep,
+     tinyalsa_dep,
 diff --git a/src/output/Filtered.hxx b/src/output/Filtered.hxx
 index a16f63e747..863efcfaf8 100644
 --- a/src/output/Filtered.hxx
@@ -1171,7 +1143,7 @@ index 027d4636fa..c376d00405 100644
  
  static inline bool
 diff --git a/src/output/plugins/PipeWireOutputPlugin.cxx b/src/output/plugins/PipeWireOutputPlugin.cxx
-index 5208fbb621..e4e302694b 100644
+index 95cd616115..c48ca249d7 100644
 --- a/src/output/plugins/PipeWireOutputPlugin.cxx
 +++ b/src/output/plugins/PipeWireOutputPlugin.cxx
 @@ -7,6 +7,7 @@
@@ -1190,7 +1162,7 @@ index 5208fbb621..e4e302694b 100644
  	unsigned channels;
  
  	/**
-@@ -191,6 +193,15 @@ public:
+@@ -197,6 +199,15 @@ public:
  		mixer = nullptr;
  	}
  
@@ -1202,11 +1174,11 @@ index 5208fbb621..e4e302694b 100644
 +		assert(pw_sink_mixer == &old_mixer);
 +		pw_sink_mixer = nullptr;
 +	}
-+
++	
  private:
  	/**
  	 * Caller must lock the #thread_loop.
-@@ -362,6 +373,20 @@ SetVolume(struct pw_stream &stream, unsigned channels, float volume)
+@@ -369,6 +380,20 @@ SetVolume(struct pw_stream &stream, unsigned channels, float volume)
  		throw std::runtime_error("pw_stream_set_control() failed");
  }
  
@@ -1227,7 +1199,7 @@ index 5208fbb621..e4e302694b 100644
  void
  PipeWireOutput::SetVolume(float _volume)
  {
-@@ -742,6 +767,9 @@ PipeWireOutput::ParamChanged([[maybe_unused]] uint32_t id,
+@@ -749,6 +774,9 @@ PipeWireOutput::ParamChanged([[maybe_unused]] uint32_t id,
  					 std::current_exception());
  			}
  		}
@@ -1237,7 +1209,7 @@ index 5208fbb621..e4e302694b 100644
  	}
  
  #if defined(ENABLE_DSD) && defined(SPA_AUDIO_DSD_FLAG_NONE)
-@@ -1053,11 +1081,26 @@ pipewire_output_clear_mixer(PipeWireOutput &po, PipeWireMixer &pm) noexcept
+@@ -1066,11 +1094,26 @@ pipewire_output_clear_mixer(PipeWireOutput &po, PipeWireMixer &pm) noexcept
  	po.ClearMixer(pm);
  }
  
@@ -1285,10 +1257,10 @@ index 99e487ca33..7d4d7f7f6d 100644
  extern const struct AudioOutputPlugin pipewire_output_plugin;
  
 diff --git a/test/meson.build b/test/meson.build
-index 63e672324e..f8243fe4a5 100644
+index 6916965bb2..afb1e21106 100644
 --- a/test/meson.build
 +++ b/test/meson.build
-@@ -705,9 +705,14 @@ executable(
+@@ -711,9 +711,14 @@ executable(
  if alsa_dep.found()
    # this debug program is still ALSA specific
  
@@ -1331,7 +1303,7 @@ index 0000000000..0ca82d4661
 +{
 +}
 
-base-commit: f5c7a1ae8d6dba851d406eba03b51086a7b0e35c
+base-commit: 1fa5ddd2ae3aa79df349d41c28fda7e69aaab58e
 -- 
 2.47.3
 

@@ -1,0 +1,85 @@
+From 4ead94c14aa47e3b8d4871b84edd97bc3d5f030a Mon Sep 17 00:00:00 2001
+From: gearhead <ys3al35l@gmail.com>
+Date: Tue, 17 Nov 2026 09:00:57 +0000
+Subject: [PATCH] alsa mixer: restore meaning of control and mixer options
+
+Commit 1f7e8fc switched to librespot's MixerConfig and mapped the
+spotifyd options onto its fields by name instead of by meaning:
+
+  mixer   -> MixerConfig.device   (should be the control element name)
+  control -> MixerConfig.control  (should be the alsa device)
+
+Previously (and as documented in contrib/spotifyd.conf and the --control
+help text) `control` selects the alsa control device, falling back to
+the audio device, and `mixer` names the control element (e.g. PCM).
+As a result, existing configs such as control = "hw:1", mixer = "PCM"
+now fail with "failed to open mixer".
+
+Map control -> device and mixer -> control again, and swap the
+suggestion hints added in 9a8c950.
+---
+ CHANGELOG.md      | 3 +++
+ src/alsa_mixer.rs | 2 +-
+ src/setup.rs      | 6 +++---
+ 3 files changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index dbc6cb1..5ae2bab 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ## [Unreleased]
+ 
++### Fixed
++- alsa mixer: restore the meaning of the `control` (alsa device) and `mixer` (control element name) options, which were swapped in 0.4.x
++
+ ## [0.4.2]
+ 
+ ### Fixed
+diff --git a/src/alsa_mixer.rs b/src/alsa_mixer.rs
+index 462eecc..b476dd6 100644
+--- a/src/alsa_mixer.rs
++++ b/src/alsa_mixer.rs
+@@ -30,7 +30,7 @@ impl AlsaMixer {
+             )
+             .with_suggestion(|| {
+                 format!(
+-                    "maybe try one of the following for 'control':{}",
++                    "maybe try one of the following for 'mixer':{}",
+                     lock.iter()
+                         .filter_map(|elem| {
+                             let selem = alsa::mixer::Selem::new(elem)?;
+diff --git a/src/setup.rs b/src/setup.rs
+index 52d5acf..c746bca 100644
+--- a/src/setup.rs
++++ b/src/setup.rs
+@@ -27,14 +27,14 @@ pub(crate) fn initial_state(
+             config::VolumeController::Alsa | config::VolumeController::AlsaLinear => {
+                 let device = config
+                     .alsa_config
+-                    .mixer
++                    .control
+                     .as_deref()
+                     .or(config.audio_device.as_deref())
+                     .unwrap_or("default")
+                     .to_string();
+                 let control = config
+                     .alsa_config
+-                    .control
++                    .mixer
+                     .as_deref()
+                     .unwrap_or("Master")
+                     .to_string();
+@@ -57,7 +57,7 @@ pub(crate) fn initial_state(
+                     match alsa_mixer::get_available_controls() {
+                         Err(err) => format!("there are no controls available, maybe check that alsa is available: {err}"),
+                         Ok(controls) => {
+-                            format!("maybe try one of the following as 'mixer':{}", controls.filter_map(|hint| hint.name.map(|name| format!("\n- {name}"))).collect::<String>())
++                            format!("maybe try one of the following as 'control':{}", controls.filter_map(|hint| hint.name.map(|name| format!("\n- {name}"))).collect::<String>())
+                         }
+                     }
+                 })?)
+-- 
+2.43.0
+

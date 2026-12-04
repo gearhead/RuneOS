@@ -4,7 +4,7 @@
 
 pkgname=spotifyd-full-git
 pkgver=0.4.2.r9.g6af1e48
-pkgrel=2
+pkgrel=7
 arch=('arm64' 'armhf' 'amd64')
 depends=('libpulse0' 'libportaudio2')
 license=('GPL3')
@@ -15,8 +15,14 @@ pkgdesc="A spotify playing daemon (all features enabled)"
 url="https://github.com/Spotifyd/spotifyd"
 source=("spotifyd::git+https://github.com/Spotifyd/spotifyd"
         'spotifyd.sysusers'
-        'pipewire_13.patch')
+        '0001-alsa-mixer-restore-meaning-of-control-and-mixer.patch'
+        '0001-alsa-mixer-map-volume-onto-dB-with-alsa_2.patch'
+        'pipewire_14.patch'
+        'pipewire_14-cleanup.patch')
 sha256sums=('SKIP'
+            'SKIP'
+            'SKIP'
+            'SKIP'
             'SKIP'
             'SKIP')
 # you may have to update rust periodically
@@ -48,8 +54,15 @@ prepare() {
 
 build() {
   cd $srcdir/spotifyd;
-  msg "Patch 1 pipewire volume support"
-  patch -Np1 -i "${srcdir}/pipewire_13.patch"
+  msg "Patch 1 switch control and mixer"
+  patch -Np1 -i "${srcdir}/0001-alsa-mixer-restore-meaning-of-control-and-mixer.patch"
+  msg "Patch 2 normalize hardware volume"
+  patch -Np1 -i "${srcdir}/0001-alsa-mixer-map-volume-onto-dB-with-alsa_2.patch" 
+  msg "Patch 3 pipewire volume support"
+  patch -Np1 -i "${srcdir}/pipewire_14.patch"
+  msg "Patch 4 pipewire cleanup"
+  patch -Np1 -i "${srcdir}/pipewire_14-cleanup.patch"
+  
   cargo build --release --all-features
 }
 

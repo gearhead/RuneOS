@@ -1,4 +1,4 @@
-From cde80ad53f6c1eec933f5dbe35e2709ffe9494fd Mon Sep 17 00:00:00 2001
+From a235e2dd582c4ee88499ebf1e21459de0b7f779e Mon Sep 17 00:00:00 2001
 From: Gearhead <ys3al35l@gmail.com>
 Date: Sun, 1 Nov 2026 12:26:18 -0600
 Subject: [PATCH 3/3] mixer/pipewire: implement ScaleVolume() for the sink

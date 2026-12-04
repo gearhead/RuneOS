@@ -2,7 +2,7 @@
 
 pkgname=mpd-git
 _pkgname=mpd
-pkgver=0.24.18.r478.g25c3d3887
+pkgver=0.25.1.r23.g1fa5ddd2a
 pkgrel=1
 pkgdesc="Flexible, powerful, server-side application for playing music"
 url="https://www.musicpd.org/"
@@ -68,6 +68,7 @@ pkgver() {
 
 prepare() {
   cd "mpd"
+  msg "Patch mpd.service"
   sed -e '/\[Service\]/a User=mpd' \
       -i "systemd/system/mpd.service.in"
   cd "$srcdir/$_pkgname"
@@ -176,10 +177,10 @@ EOF
         -D cdio_paranoia=enabled \
 	-D curl=enabled \
 	-D qobuz=disabled \
-	-D mms=enabled \
         -D documentation=enabled \
         -D vgmstream=disabled \
         -D psgplay=disabled \
+        -D tinyalsa=disabled \
         build
 
   ninja -C build

@@ -1,0 +1,166 @@
+diff --git a/src/config.rs b/src/config.rs
+index 1ce04fa..9bed667 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -421,7 +421,7 @@ pub struct PipewireConfig {
+     #[arg(long)]
+     pub(crate) pipewire_mixer_mode: Option<String>,
+ 
+-    /// For PipeWire "sink" mixer. The name of the PipeWire sink node 
++    /// For PipeWire "sink" mixer. The name of the PipeWire sink node
+     /// Leave unset for `default.audio.sink`
+     #[arg(long)]
+     pub(crate) pipewire_mixer_device: Option<String>,
+diff --git a/src/pipewire_backend.rs b/src/pipewire_backend.rs
+index 2d364d2..971b54f 100644
+--- a/src/pipewire_backend.rs
++++ b/src/pipewire_backend.rs
+@@ -31,8 +31,8 @@
+ use std::{
+     io::Cursor,
+     sync::{
+-        atomic::{AtomicBool, Ordering},
+         Arc, Condvar, Mutex,
++        atomic::{AtomicBool, Ordering},
+     },
+     thread::{self, JoinHandle},
+     time::Duration,
+@@ -56,14 +56,14 @@ use pw::{
+     spa::{
+         self,
+         param::audio::{AudioFormat as SpaAudioFormat, AudioInfoRaw},
+-        pod::{serialize::PodSerializer, Pod, Value},
++        pod::{Pod, Value, serialize::PodSerializer},
+         utils::{Direction, SpaTypes},
+     },
+     stream::{StreamFlags, StreamRc},
+ };
+ use ringbuf::{
+-    traits::{Consumer, Observer, Producer, Split},
+     HeapRb,
++    traits::{Consumer, Observer, Producer, Split},
+ };
+ 
+ /// Buffer between librespot's writer thread and PipeWire's realtime
+@@ -163,8 +163,8 @@ impl Sink for PipewireSink {
+             return Ok(());
+         }
+ 
+-        let capacity = self.bytes_per_frame
+-            * (SAMPLE_RATE as usize * RING_BUFFER_MS as usize / 1000);
++        let capacity =
++            self.bytes_per_frame * (SAMPLE_RATE as usize * RING_BUFFER_MS as usize / 1000);
+         let ring = HeapRb::<u8>::new(capacity.max(self.bytes_per_frame));
+         let (producer, consumer) = ring.split();
+ 
+diff --git a/src/pipewire_mixer.rs b/src/pipewire_mixer.rs
+index 532a6b5..55c9e19 100644
+--- a/src/pipewire_mixer.rs
++++ b/src/pipewire_mixer.rs
+@@ -50,8 +50,8 @@ use std::{
+     io::Cursor,
+     rc::Rc,
+     sync::{
+-        mpsc::{self, RecvTimeoutError},
+         Arc, Mutex,
++        mpsc::{self, RecvTimeoutError},
+     },
+     thread::{self, JoinHandle},
+     time::Duration,
+@@ -73,8 +73,8 @@ use pw::{
+         self,
+         param::ParamType,
+         pod::{
+-            deserialize::PodDeserializer, serialize::PodSerializer, Object, Pod, Property,
+-            PropertyFlags, Value, ValueArray,
++            Object, Pod, Property, PropertyFlags, Value, ValueArray, deserialize::PodDeserializer,
++            serialize::PodSerializer,
+         },
+         utils::dict::DictRef,
+     },
+@@ -409,15 +409,15 @@ fn handle_global(
+                                 let Some(identity) = parse_route_identity(param) else {
+                                     return;
+                                 };
+-                                if let Some(entry) = state.borrow_mut().devices.get_mut(&id) {
+-                                    if entry.route.is_none() {
+-                                        info!(
+-                                            "pipewire mixer: resolved route (index={}, device={}) \
+-                                             for device id {id}",
+-                                            identity.0, identity.1
+-                                        );
+-                                        entry.route = Some(identity);
+-                                    }
++                                if let Some(entry) = state.borrow_mut().devices.get_mut(&id)
++                                    && entry.route.is_none()
++                                {
++                                    info!(
++                                        "pipewire mixer: resolved route (index={}, device={}) \
++                                         for device id {id}",
++                                        identity.0, identity.1
++                                    );
++                                    entry.route = Some(identity);
+                                 }
+                             }
+                         })
+@@ -449,7 +449,7 @@ fn handle_global(
+                         .add_listener_local()
+                         .property(move |_subject, key, _type, value| {
+                             if key == Some(DEFAULT_SINK_KEY) {
+-                                let resolved = value.and_then(|v| extract_json_name(v));
++                                let resolved = value.and_then(extract_json_name);
+                                 state.borrow_mut().default_sink_name = resolved;
+                             }
+                             0
+@@ -526,10 +526,10 @@ fn apply_volume(
+                             // Pin sink's own software gain to unity, but
+                             // only once the hardware Route write above
+                             // actually landed.
+-                            if route_written {
+-                                if let Some(sink) = state.sinks.values().find(|s| s.name == name) {
+-                                    set_props(&sink.node, 1.0, false, apply_cubic);
+-                                }
++                            if route_written
++                                && let Some(sink) = state.sinks.values().find(|s| s.name == name)
++                            {
++                                set_props(&sink.node, 1.0, false, apply_cubic);
+                             }
+                         }
+                         Some((_, ())) => {
+@@ -596,7 +596,7 @@ fn set_props(node: &Node, volume_norm: f64, mute: bool, apply_cubic: bool) {
+         error!("pipewire mixer: failed to build Props pod");
+         return;
+     };
+-    node.set_param(ParamType::Props, 0, &pod);
++    node.set_param(ParamType::Props, 0, pod);
+ }
+ 
+ /// Writes a Device's active output Route — the real hardware mixer control
+@@ -658,7 +658,7 @@ fn set_route_volume(device: &Device, route_id: (i32, i32), volume_norm: f64, app
+         error!("pipewire mixer: failed to build Route pod");
+         return;
+     };
+-    device.set_param(ParamType::Route, 0, &pod);
++    device.set_param(ParamType::Route, 0, pod);
+ }
+ 
+ /// WirePlumber restores its own last-known Route volume at startup and may
+diff --git a/src/setup.rs b/src/setup.rs
+index ca16bf2..e7632e4 100644
+--- a/src/setup.rs
++++ b/src/setup.rs
+@@ -1,12 +1,12 @@
+ #[cfg(feature = "alsa_backend")]
+ use crate::alsa_mixer;
+-#[cfg(feature = "pipewire_backend")]
+-use crate::{pipewire_backend, pipewire_mixer};
+ use crate::{
+     config,
+     main_loop::{self, CredentialsProvider},
+     utils::Backoff,
+ };
++#[cfg(feature = "pipewire_backend")]
++use crate::{pipewire_backend, pipewire_mixer};
+ use color_eyre::{Section, eyre::eyre};
+ use futures::StreamExt as _;
+ use librespot_playback::{

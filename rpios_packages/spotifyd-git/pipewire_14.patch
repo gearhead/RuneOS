@@ -1,19 +1,17 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index db424b1..cee6823 100644
+index db424b1..74f2146 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -41,6 +41,10 @@ thiserror = "2.0"
+@@ -41,6 +41,8 @@ thiserror = "2.0"
  time = { version = "0.3.47", default-features = false, features = ["formatting"] }
  clap = { version = "4.5.23", features = ["derive"] }
  serde_ignored = "0.1.10"
-+# Pinned: 0.9 renamed MainLoop/Context/Core to *Rc variants, which
-+# pipewire_backend.rs/pipewire_mixer.rs don't use yet.
-+pipewire = { version = "=0.8.0", optional = true }
++pipewire = { version = "0.10", optional = true }
 +ringbuf = { version = "0.4", optional = true }
  
  [target.'cfg(unix)'.dependencies]
  daemonize = "0.5"
-@@ -62,6 +66,7 @@ env_logger = "0.11"
+@@ -62,6 +64,7 @@ env_logger = "0.11"
  alsa_backend = ["librespot-playback/alsa-backend", "dep:alsa"]
  dbus_mpris = ["dep:dbus", "dep:dbus-tokio", "dep:dbus-crossroads"]
  default = ["alsa_backend", "pulseaudio_backend", "dbus_mpris"]
@@ -22,7 +20,7 @@ index db424b1..cee6823 100644
  pulseaudio_backend = ["librespot-playback/pulseaudio-backend"]
  rodio_backend = ["librespot-playback/rodio-backend"]
 diff --git a/docs/src/configuration/audio.md b/docs/src/configuration/audio.md
-index 0f751b7..41611b9 100644
+index 0f751b7..ccb0e0d 100644
 --- a/docs/src/configuration/audio.md
 +++ b/docs/src/configuration/audio.md
 @@ -16,6 +16,7 @@ Instead of using the default device, which can sometimes be different to what yo
@@ -183,10 +181,10 @@ index b49d819..bdaaf99 100644
  mod utils;
 diff --git a/src/pipewire_backend.rs b/src/pipewire_backend.rs
 new file mode 100644
-index 0000000..9dd029b
+index 0000000..2d364d2
 --- /dev/null
 +++ b/src/pipewire_backend.rs
-@@ -0,0 +1,434 @@
+@@ -0,0 +1,432 @@
 +//! Native PipeWire audio backend for spotifyd.
 +//!
 +//! Talks to libpipewire directly via `pw::stream::Stream`, rather than
@@ -199,13 +197,11 @@ index 0000000..9dd029b
 +//! `application.name` = `"spotifyd"`), which `pipewire_mixer.rs`'s
 +//! "stream" mode relies on to find it in the graph.
 +//!
-+//! Written against pipewire-rs 0.8.0's "classic" API (`MainLoop`/
-+//! `Context`/`Core`, `context.connect(None)`, `core.get_registry()`).
-+//! Newer releases rename these to `MainLoopRc`/`ContextRc`/`connect_rc`/
-+//! `get_registry_rc` — swap the constructors if your lockfile resolves one
-+//! of those. The `process` callback's buffer accessors (`dequeue_buffer`,
-+//! `datas_mut`, `data()`, `chunk_mut()`) are the part most likely to need
-+//! adjustment on other point releases; the rest has been stable.
++//! Written against pipewire-rs 0.10's reference-counted API (`MainLoopRc`/
++//! `ContextRc`/`CoreRc`/`StreamRc`, `context.connect_rc(None)`). The
++//! `process` callback's buffer accessors (`dequeue_buffer`, `datas_mut`,
++//! `data()`, `chunk_mut()`) are the part most likely to need adjustment on
++//! other releases.
 +//!
 +//! `write()` converts samples by hand instead of using librespot's
 +//! `sink_as_bytes!()` macro or `Converter` — both are private to
@@ -239,10 +235,10 @@ index 0000000..9dd029b
 +use log::{error, info, warn};
 +use pipewire as pw;
 +use pw::{
-+    context::Context,
-+    core::Core,
++    context::ContextRc,
++    core::CoreRc,
 +    keys,
-+    main_loop::MainLoop,
++    main_loop::MainLoopRc,
 +    properties::properties,
 +    spa::{
 +        self,
@@ -250,7 +246,7 @@ index 0000000..9dd029b
 +        pod::{serialize::PodSerializer, Pod, Value},
 +        utils::{Direction, SpaTypes},
 +    },
-+    stream::{Stream, StreamFlags},
++    stream::{StreamFlags, StreamRc},
 +};
 +use ringbuf::{
 +    traits::{Consumer, Observer, Producer, Split},
@@ -517,9 +513,9 @@ index 0000000..9dd029b
 +) -> eyre::Result<()> {
 +    pw::init();
 +
-+    let mainloop = MainLoop::new(None)?;
-+    let context = Context::new(&mainloop)?;
-+    let core: Core = context.connect(None)?;
++    let mainloop = MainLoopRc::new(None)?;
++    let context = ContextRc::new(&mainloop, None)?;
++    let core: CoreRc = context.connect_rc(None)?;
 +
 +    let mut props = properties! {
 +        *keys::MEDIA_TYPE => "Audio",
@@ -537,7 +533,7 @@ index 0000000..9dd029b
 +        props.insert("node.target", target);
 +    }
 +
-+    let stream = Stream::new(&core, "spotifyd", props)?;
++    let stream = StreamRc::new(core.clone(), "spotifyd", props)?;
 +
 +    let mut audio_info = AudioInfoRaw::new();
 +    audio_info.set_format(spa_format_for(format));
@@ -623,7 +619,7 @@ index 0000000..9dd029b
 +}
 diff --git a/src/pipewire_mixer.rs b/src/pipewire_mixer.rs
 new file mode 100644
-index 0000000..9579158
+index 0000000..532a6b5
 --- /dev/null
 +++ b/src/pipewire_mixer.rs
 @@ -0,0 +1,729 @@
@@ -654,8 +650,8 @@ index 0000000..9579158
 +//! `volume()` returns a local cache of the last value set, not a live
 +//! query — same limitation as upstream `AlsaMixer` (librespot#1450).
 +//!
-+//! Written against the "classic" `MainLoop`/`Context`/`Core` API on
-+//! pipewire-rs 0.8.0.
++//! Written against the reference-counted `MainLoopRc`/`ContextRc`/`CoreRc`
++//! API of pipewire-rs 0.10.
 +//!
 +//! ## Volume curve
 +//! `volume_ctrl = "pipewire"` (log) vs `"pipewire_linear"` in
@@ -691,10 +687,10 @@ index 0000000..9579158
 +use log::{error, info, warn};
 +use pipewire as pw;
 +use pw::{
-+    context::Context,
-+    core::Core,
++    context::ContextRc,
++    core::CoreRc,
 +    device::Device,
-+    main_loop::MainLoop,
++    main_loop::MainLoopRc,
 +    node::Node,
 +    properties::properties,
 +    registry::GlobalObject,
@@ -874,19 +870,19 @@ index 0000000..9579158
 +) {
 +    pw::init();
 +
-+    let mainloop = match MainLoop::new(None) {
++    let mainloop = match MainLoopRc::new(None) {
 +        Ok(m) => m,
 +        Err(e) => {
 +            let _ = startup_tx.send(Err(format!("failed to create PipeWire main loop: {e}")));
 +            return;
 +        }
 +    };
-+    let context = match Context::with_properties(
++    let context = match ContextRc::new(
 +        &mainloop,
-+        properties! {
++        Some(properties! {
 +            *pw::keys::MEDIA_CATEGORY => "Manager",
 +            *pw::keys::APP_NAME => "spotifyd-pipewire-mixer",
-+        },
++        }),
 +    ) {
 +        Ok(c) => c,
 +        Err(e) => {
@@ -894,15 +890,15 @@ index 0000000..9579158
 +            return;
 +        }
 +    };
-+    let core: Core = match context.connect(None) {
++    let core: CoreRc = match context.connect_rc(None) {
 +        Ok(c) => c,
 +        Err(e) => {
 +            let _ = startup_tx.send(Err(format!("failed to connect to PipeWire: {e}")));
 +            return;
 +        }
 +    };
-+    let registry = match core.get_registry() {
-+        Ok(r) => Rc::new(r),
++    let registry = match core.get_registry_rc() {
++        Ok(r) => r,
 +        Err(e) => {
 +            let _ = startup_tx.send(Err(format!("failed to get PipeWire registry: {e}")));
 +            return;
@@ -972,7 +968,7 @@ index 0000000..9579158
 +}
 +
 +fn handle_global(
-+    registry: &Rc<pw::registry::Registry>,
++    registry: &pw::registry::RegistryRc,
 +    global: &GlobalObject<&DictRef>,
 +    state: &Rc<RefCell<GraphState>>,
 +    metadata_holder: &Rc<RefCell<Option<(pw::metadata::Metadata, pw::metadata::MetadataListener)>>>,

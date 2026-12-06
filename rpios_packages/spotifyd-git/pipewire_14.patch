@@ -7,7 +7,7 @@ index db424b1..74f2146 100644
  clap = { version = "4.5.23", features = ["derive"] }
  serde_ignored = "0.1.10"
 +pipewire = { version = "0.10", optional = true }
-+ringbuf = { version = "0.4", optional = true }
++ringbuf = { version = "0.6", optional = true }
  
  [target.'cfg(unix)'.dependencies]
  daemonize = "0.5"

@@ -2,16 +2,21 @@
 # Contributor: Samuel Walladge <samuel+aur@swalladge.net>
 # Contributor: Varakh <varakh@varakh.de>
 
-pkgname=spotifyd-full-git
+pkgname=spotifyd-rune-git
+_pkgname=spotifyd
 pkgver=0.4.2.r9.g6af1e48
-pkgrel=7
-arch=('arm64' 'armhf' 'amd64')
-depends=('libpulse0' 'libportaudio2')
+pkgrel=1
+arch=('arm64' 'armhf')
+if [[ "$CARCH" == armhf ]]; then
+  depends=('libpipewire-0.3-0t64' 'libasound2t64' 'libdbus-1-3')
+else
+  depends=('libpipewire-0.3-0' 'libasound2' 'libdbus-1-3')
+fi
+makedepends=('git' 'libpipewire-0.3-dev' 'libasound2-dev' 'libdbus-1-dev' 'clang' 'libclang-dev')
 license=('GPL3')
-makedepends=('git' 'libpulse-dev' 'dbus' 'portaudio19-dev')
-conflicts=('spotifyd' 'spotifyd-pulseaudio' 'spotifyd-git' 'spotifyd-bin' 'spotifyd-pulseaudio-git')
+conflicts=('spotifyd' 'spotifyd-pulseaudio' 'spotifyd-bin' 'spotifyd-pulseaudio-git' 'spotifyd-full-git' 'spotifyd-git' )
 provides=('spotifyd')
-pkgdesc="A spotify playing daemon (all features enabled)"
+pkgdesc="A spotify playing daemon (ALSA and PipeWire, Pipe)"
 url="https://github.com/Spotifyd/spotifyd"
 source=("spotifyd::git+https://github.com/Spotifyd/spotifyd"
         'spotifyd.sysusers'
@@ -29,46 +34,47 @@ sha256sums=('SKIP'
 # rustup update
 
 pkgver() {
-  cd $srcdir/spotifyd;
+  cd "$srcdir/$_pkgname";
 #  git describe --tags --match 'v*' | sed 's/^v//;s/-/./g'
-   cd "$_pkgname"
    git describe --long --tags | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
 #   printf "0.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
-
-prepare() {
-     cd "$_pkgname"
-
-     case "$CARCH" in
-       armv6h) target=arm-unknown-linux-gnueabihf;;
-       armv7h) target=armv7-unknown-linux-gnueabihf;;
-       arm64) target=aarch64-unknown-linux-gnu;;
-       *)      target="$CARCH-unknown-linux-gnu";;
-     esac
-
-     cargo fetch \
-         --locked \
-         --target "$target"
 }
 
+prepare() {
+      cd "$srcdir/$_pkgname";
+      
+      msg "Patch 1 switch control and mixer"
+      patch -Np1 -i "${srcdir}/0001-alsa-mixer-restore-meaning-of-control-and-mixer.patch"
+      msg "Patch 2 normalize hardware volume"
+      patch -Np1 -i "${srcdir}/0001-alsa-mixer-map-volume-onto-dB-with-alsa_2.patch" 
+      msg "Patch 3 pipewire volume support"
+      patch -Np1 -i "${srcdir}/pipewire_14.patch"
+      msg "Patch 4 pipewire cleanup"
+      patch -Np1 -i "${srcdir}/pipewire_14-cleanup.patch"
+
+#     case "$CARCH" in
+#       armhf) target=arm-unknown-linux-gnueabihf;;
+#       arm64) target=aarch64-unknown-linux-gnu;;
+#       *)      target="$CARCH-unknown-linux-gnu";;
+#     esac
+
+  # Use the toolchain's own host triple instead of mapping $CARCH
+  target=$(rustc -vV | sed -n 's/^host: //p')
+
+     # No --locked here: this adds the pipewire/ringbuf entries to Cargo.lock.
+     # Existing entries stay as they are, since cargo only resolves what's missing.
+     cargo fetch --target "$target"
 }
 
 build() {
-  cd $srcdir/spotifyd;
-  msg "Patch 1 switch control and mixer"
-  patch -Np1 -i "${srcdir}/0001-alsa-mixer-restore-meaning-of-control-and-mixer.patch"
-  msg "Patch 2 normalize hardware volume"
-  patch -Np1 -i "${srcdir}/0001-alsa-mixer-map-volume-onto-dB-with-alsa_2.patch" 
-  msg "Patch 3 pipewire volume support"
-  patch -Np1 -i "${srcdir}/pipewire_14.patch"
-  msg "Patch 4 pipewire cleanup"
-  patch -Np1 -i "${srcdir}/pipewire_14-cleanup.patch"
-  
-  cargo build --release --all-features
+  cd "$srcdir/$_pkgname"
+
+cargo build --release --locked --no-default-features \
+  --features "alsa_backend,pipewire_backend,dbus_mpris"
 }
 
 package() {
-  install -D -m 755 "$srcdir/spotifyd/target/release/spotifyd" "${pkgdir}/usr/bin/spotifyd"
-  install -D -m 644 "$srcdir/spotifyd/contrib/spotifyd.service" "${pkgdir}/usr/lib/systemd/user/spotifyd.service"
+  install -D -m 755 "$srcdir/$_pkgname/target/release/spotifyd" "${pkgdir}/usr/bin/spotifyd"
+  install -D -m 644 "$srcdir/$_pkgname/contrib/spotifyd.service" "${pkgdir}/usr/lib/systemd/user/spotifyd.service"
   install -D -m644 "$srcdir"/spotifyd.sysusers "$pkgdir"/usr/lib/sysusers.d/spotifyd.conf
-
 }
